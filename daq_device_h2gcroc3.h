@@ -39,6 +39,10 @@ protected:
 
   int sendData(const unsigned char *data, const long unsigned int len);
 
+  // the data socket is open only during a run
+  int  open_data_socket();
+  void close_data_socket();
+
   int _hitformat;
   int _my_port;
   

@@ -24,6 +24,10 @@ public:
   // this is the virtual worker routine
   int wait_for_trigger( const int moreinfo=0);
 
+  // the device opens its data socket at begin-run and closes it at
+  // end-run, and tells us the new one here (-1 = no socket)
+  void set_fd( const int fd) { _highest_fd = fd; }
+
  protected:
   
   int _highest_fd;

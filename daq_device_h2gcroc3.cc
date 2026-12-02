@@ -31,7 +31,7 @@ daq_device_h2gcroc3::daq_device_h2gcroc3(const int eventtype
   m_eventType  = eventtype;
   m_subeventid = subeventid;
   strcpy ( _ip, ipaddr);
-  _s = 0;
+  _s = -1;
   _sockfd = 0;
   _th = 0;
   _my_port = PORT;
@@ -39,11 +39,43 @@ daq_device_h2gcroc3::daq_device_h2gcroc3(const int eventtype
   _broken = 0;
   _nr_packets = nr_packets;
 
+  // the data socket is only open during a run (see init() and endrun()),
+  // so that nothing from the board waits in it between runs, and so that
+  // other programs can talk to the board then. We open it once here to
+  // see right away if the port is taken or the receive buffer too small.
+  open_data_socket();
+  close_data_socket();
+
+  if ( trigger)
+    {
+      _th  = new h2gcroc3TriggerHandler ( &read_flag, _s, m_eventType);
+      registerTriggerHandler ( _th);
+    }
+
+  _hitformat = 301;
+
+}
+
+daq_device_h2gcroc3::~daq_device_h2gcroc3()
+{
+  close_data_socket();
+  if ( _th)
+    {
+      clearTriggerHandler();
+      delete _th;
+      _th = 0;
+    }
+}
+
+// opens and binds the socket the board sends its data to, and hands it to
+// the trigger handler. Marks the device broken if that fails.
+int daq_device_h2gcroc3::open_data_socket()
+{
   if ((_s=socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP))==-1)
     {
       _broken =1;
-      cout << __LINE__ << "  " << __FILE__ << " broken 1" << endl;
-      perror("h2gcroc3");
+      perror("h2gcroc3 socket");
+      return -1;
     }
 
   memset((char *) &_si_me, 0, sizeof(_si_me));
@@ -51,11 +83,11 @@ daq_device_h2gcroc3::daq_device_h2gcroc3(const int eventtype
   _si_me.sin_port = htons(_my_port);
   _si_me.sin_addr.s_addr = htonl(INADDR_ANY);
   if (bind(_s, (sockaddr *)&_si_me, sizeof(_si_me))==-1)
-   {
+    {
       _broken =1;
-      cout << __LINE__ << "  " << __FILE__ << " broken 1" << endl;
-      perror("bind");
-
+      perror("h2gcroc3 bind");
+      close_data_socket();
+      return -1;
     }
 
   // the board sends its data in bursts; with the system's default
@@ -76,32 +108,23 @@ daq_device_h2gcroc3::daq_device_h2gcroc3(const int eventtype
       cout << __LINE__ << "  " << __FILE__ << " receive buffer is only " << granted
 	   << " bytes, need at least " << MINRCVBUFSIZE
 	   << " - raise net.core.rmem_max (e.g. sysctl -w net.core.rmem_max=" << RCVBUFSIZE << ")" << endl;
+      close_data_socket();
+      return -1;
     }
 
   FD_ZERO(&read_flag);
   FD_SET(_s, &read_flag);
 
+  if ( _th) _th->set_fd(_s);
 
-  if ( trigger) 
-    {
-      //cout << __LINE__ << "  " << __FILE__ << " registering triggerhandler with fd " << _s << endl;
-      _th  = new h2gcroc3TriggerHandler ( &read_flag, _s, m_eventType);
-      registerTriggerHandler ( _th);
-    }
-
-  _hitformat = 301;
-
+  return 0;
 }
 
-daq_device_h2gcroc3::~daq_device_h2gcroc3()
+void daq_device_h2gcroc3::close_data_socket()
 {
-  if ( _th) 
-    {
-      clearTriggerHandler();
-      delete _th;
-      _th = 0;
-    }
-  close( _s );
+  if ( _th) _th->set_fd(-1);
+  if ( _s >= 0) close(_s);
+  _s = -1;
 }
 
 
@@ -112,7 +135,12 @@ int daq_device_h2gcroc3::put_data(const int etype, int * adr, const int length )
 {
   //  cout << __LINE__ << "  " << __FILE__ << " etype= " << etype << " adr= " << adr << " length= " << length << endl;
 
-  if ( _broken ) 
+  if (etype != m_eventType )  // not our id
+    {
+      return 0;
+    }
+
+  if ( _broken || _s < 0)
     {
       cout << __LINE__ << "  " << __FILE__ << " broken ";
       identify();
@@ -120,11 +148,6 @@ int daq_device_h2gcroc3::put_data(const int etype, int * adr, const int length )
     }
 
   int len = 0;
-
-  if (etype != m_eventType )  // not our id
-    {
-      return 0;
-    }
 
   sevt =  (subevtdata_ptr) adr;
   // set the initial subevent length
@@ -224,6 +247,10 @@ int daq_device_h2gcroc3::max_length(const int etype) const
 int  daq_device_h2gcroc3::init()
 {
 
+  // a fresh data socket for this run, before we start the board
+  _broken = 0;
+  if ( open_data_socket() ) return -1;
+
   if (! _sockfd)
     {
       if (inet_aton(_ip, &_rocip)==0)
@@ -264,7 +291,9 @@ int  daq_device_h2gcroc3::endrun()
   close (_sockfd);
   _sockfd = 0;
 
-  
+  // whatever the board still sends after the last readout goes away with it
+  close_data_socket();
+
   return 0;
 }
 

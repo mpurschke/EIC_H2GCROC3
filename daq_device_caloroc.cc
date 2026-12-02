@@ -54,6 +54,10 @@ void daq_device_caloroc::identify(std::ostream& os) const
 int  daq_device_caloroc::init()
 {
 
+  // a fresh data socket for this run, before we start the board
+  _broken = 0;
+  if ( open_data_socket() ) return -1;
+
   if (! _sockfd)
     {
       if (inet_aton(_ip, &_rocip)==0)
@@ -91,6 +95,9 @@ int  daq_device_caloroc::endrun()
 
   close (_sockfd);
   _sockfd = 0;
+
+  // whatever the board still sends after the last readout goes away with it
+  close_data_socket();
 
   return ret;
 }

@@ -1,6 +1,7 @@
 
 #include "h2gcroc3TriggerHandler.h"
 #include <iostream>
+#include <unistd.h>
 
 using namespace std;
 
@@ -9,6 +10,13 @@ int h2gcroc3TriggerHandler::wait_for_trigger( const int moreinfo)
 {
 
   //cout << __LINE__ << "  " << __FILE__ << " waiting for data, fd =  " << _highest_fd  << endl;
+  // no data socket (between runs, or it could not be opened)
+  if ( _highest_fd < 0)
+    {
+      usleep(100000);
+      return 0;
+    }
+
   struct timeval tv;
 
   tv.tv_sec = 2;
